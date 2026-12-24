@@ -147,7 +147,7 @@ def extract_archive(archive, dest):
             raise ValueError("Archive exceeds safe extraction limits.")
         seen = set()
         for info in infos:
-            p = _safe_member(info.filename)
+            p = _safe_member(info.orig_filename)  # Windows ZipInfo normalizes backslashes in filename
             key = str(p).casefold()
             if key in seen:
                 raise ValueError("Duplicate archive entry.")

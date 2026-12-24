@@ -60,7 +60,10 @@ class ShellTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for name in ("../evil.dll","/bad.dll","C:/bad.dll","foo\\bad.dll","NUL.dll"):
                 with self.subTest(name=name),self.assertRaises(ValueError):
-                    extract_archive(io.BytesIO(zip_bytes({name:b"x"})),Path(tmp))
+                    archive = zip_bytes({name.replace(chr(92), "/"):b"x"})
+                    if chr(92) in name:
+                        archive = archive.replace(name.replace(chr(92), "/").encode(), name.encode())
+                    extract_archive(io.BytesIO(archive),Path(tmp))
     def test_archive_duplicate_case(self):
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
             extract_archive(io.BytesIO(zip_bytes({"a.dll":b"x","A.dll":b"x"})),Path(tmp))
