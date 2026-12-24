@@ -47,6 +47,11 @@ class Studio:
         self.shell_busy = False
         self.shell_queue = queue.Queue()
         self.explorer_package = None
+        self.wall_key = None
+        self.wall_sync = None
+        self.registered = []
+        self.registration = tk.StringVar(value="Checking Explorer registration…")
+        self.sync_label = tk.StringVar(value="Follow wallpaper tint")
         self.explorer_material = tk.StringVar(value="clear-blur")
         self.taskbar_material = tk.StringVar(value="clear")
         self.tint_strength = tk.IntVar(value=76)
@@ -178,19 +183,20 @@ class Studio:
         content.bind("<Configure>",lambda e:scroll.configure(scrollregion=scroll.bbox("all")))
         scroll.bind("<Enter>",lambda _:scroll.bind_all("<MouseWheel>",lambda e:scroll.yview_scroll(-1 if e.delta>0 else 1,"units")))
         scroll.bind("<Leave>",lambda _:scroll.unbind_all("<MouseWheel>"))
-        self.button(content,"Open Glass Files",self.open_files,True).pack(fill="x")
-        self.label(content,"Separate glass browser · real folders · no extension needed",size=9,color=MUTED,wraplength=360,justify="left").pack(anchor="w",pady=(4,12))
         self.label(content,"Windows File Explorer background",size=13,bold=True).pack(anchor="w")
         self.label(content,"ExplorerBlurMica 2.1.0 · publisher setup required; 26H2 experimental",color=MUTED,size=9,wraplength=360,justify="left").pack(anchor="w",pady=(3,7))
+        tk.Label(content,textvariable=self.registration,bg=PANEL,fg=BLUE,justify="left",wraplength=340).pack(anchor="w",pady=(0,7))
         self.material_options(content,self.explorer_material,("clear-blur","acrylic","mica","mica-alt"))
-        self.button(content,"Prepare verified Explorer package",self.prepare_explorer,True).pack(fill="x",pady=(9,3))
+        self.button(content,"Apply to Windows Explorer",self.apply_provider_config,True).pack(fill="x",pady=(8,0))
+        self.button(content,"Get Explorer extension",self.prepare_explorer).pack(fill="x",pady=(9,3))
         row=tk.Frame(content,bg=PANEL);row.pack(fill="x",pady=(1,3))
-        self.button(row,"Apply config to provider",self.apply_provider_config).pack(side="left",fill="x",expand=True,padx=(0,3))
+        self.button(row,"Check setup",self.check_registration).pack(side="left",fill="x",expand=True,padx=(0,3))
         self.button(row,"Restore config",self.restore_provider_config).pack(side="left",fill="x",expand=True)
         row=tk.Frame(content,bg=PANEL);row.pack(fill="x",pady=(1,0))
         self.button(row,"Setup / uninstall guide",lambda:webbrowser.open("https://github.com/Maplespe/ExplorerBlurMica#how-to-use")).pack(side="left",fill="x",expand=True,padx=(0,3))
         self.button(row,"Export INI",self.export_explorer_ini).pack(side="left",fill="x",expand=True)
         tk.Frame(content,bg=LINE,height=1).pack(fill="x",pady=13)
+        self.button(content,"Open Windows Explorer",self.launch_explorer).pack(fill="x",pady=(0,9))
         self.label(content,"Taskbar background",size=13,bold=True).pack(anchor="w")
         self.label(content,"TranslucentTB 2026.4 · optional portable runtime",color=MUTED,size=9,wraplength=360,justify="left").pack(anchor="w",pady=(3,7))
         self.material_options(content,self.taskbar_material,("clear","blur","acrylic","normal"))
@@ -209,7 +215,13 @@ class Studio:
                       command=lambda x,v=var:v.set(round(float(x)))).pack(fill="x")
         self.label(content,"Enable native transparency in Theme Studio. Start menu and notification styling remain native-only.",
                    color=MUTED,size=9,wraplength=360,justify="left").pack(anchor="w",pady=(10,2))
-        preview=self.section(page,"Material preview","Illustration of background-only material — not a Windows screenshot.")
+        self.button(content,"Open Glass Files",self.open_files,True).pack(fill="x")
+        self.label(content,"Separate glass browser · real folders · no extension needed",size=9,color=MUTED,wraplength=360,justify="left").pack(anchor="w",pady=(4,12))
+        preview=self.section(page,"Wallpaper preview","Simulated glass · Windows may also blur windows behind Explorer.")
+        tk.Button(preview,textvariable=self.sync_label,command=self.toggle_sync,bg=CARD,fg=TEXT,relief="flat",pady=7).pack(fill="x",side="bottom")
+        if not self.preview_only:
+            self.root.after(300,self.check_registration)
+            self.root.after(100,self.refresh_wallpaper)
         preview.grid(row=1,column=1,sticky="nsew",padx=(7,0))
         self.shell_canvas=tk.Canvas(preview,bg=BG,highlightthickness=0,height=300)
         self.shell_canvas.pack(fill="both",expand=True,pady=(6,8))
@@ -231,8 +243,9 @@ class Studio:
         w=max(c.winfo_width(),240);h=max(c.winfo_height(),250)
         # Compose a real blurred/tinted image for the material illustration.
         from .preview import backdrop
-        visual=backdrop(w,h,self.explorer_material.get(),self.tint_strength.get(),
-                        self.taskbar_material.get(),self.blur_radius.get())
+        mode=self.explorer_material.get()
+        visual=backdrop(w,h,mode,self.tint_strength.get(),
+                        self.taskbar_material.get(),self.blur_radius.get(),self.wall_key)
         if visual is not None:
             from PIL import ImageTk
             self.shell_photo=ImageTk.PhotoImage(visual)
@@ -264,7 +277,78 @@ class Studio:
         for i,col in enumerate(("#BEEAFF","#87CBFF","#BDECCF","#FFE9A6","#D3BDFF")):
             x=w/2-46+i*23
             c.create_rectangle(x,h-28,x+12,h-16,fill=col,outline="")
-        self.shell_caption.configure(text=f"Explorer: {mode}  •  Taskbar: {bar}  •  Clear foreground")
+        source="Desktop wallpaper" if self.wall_key else "Sample background"
+        self.shell_caption.configure(text=f"{source}  •  Explorer: {mode}  •  Taskbar: {bar}")
+
+    def launch_explorer(self):
+        if not self.preview_only:
+            os.startfile(str(Path.home()))
+
+    def check_registration(self):
+        if self.preview_only:return
+        if self.shell_busy:
+            self.root.after(1000,self.check_registration)
+            return
+        from .wallpaper import registered_paths
+        def done(paths):
+            self.registered=paths
+            self.registration.set("Registered · appearance unverified" if len(paths)==1 else
+                                  "Multiple registrations detected. Check publisher setup." if paths else
+                                  "Registration not detected. Get the extension, then follow setup.")
+            self.shell_state.set("Registration checked. No settings changed.")
+        self.shell_action(registered_paths,done)
+
+    def stop_sync(self):
+        self.wall_sync=None
+        self.sync_label.set("Follow wallpaper tint")
+
+    def refresh_wallpaper(self):
+        from .wallpaper import wallpaper_key,sample,adaptive_tint
+        try:
+            key=wallpaper_key()
+            if key!=self.wall_key:
+                image=sample(key)
+                self.wall_key=key if image is not None else None
+                self.draw_shell_preview()
+                if self.wall_sync and image is not None:
+                    from .shell_windows import guard_provider
+                    guard_provider()
+                    tint=adaptive_tint(image,self.engine.backend.get("apps_light")!=0)
+                    if self.wall_sync.apply(tint):
+                        self.tint_strength.set(tint)
+                        self.shell_state.set("Wallpaper tint updated. Reopen Explorer to refresh.")
+        except Exception as e:
+            self.stop_sync()
+            self.shell_state.set(str(e))
+        finally:
+            self.root.after(5000,self.refresh_wallpaper)
+
+    def toggle_sync(self):
+        if self.wall_sync:
+            self.stop_sync()
+            self.shell_state.set("Automatic tint stopped. Last configuration retained.")
+            return
+        if self.preview_only:return
+        from .wallpaper import Sync,sample,adaptive_tint
+        from .shell_windows import guard_provider
+        image=sample(self.wall_key)
+        if image is None:
+            self.shell_state.set("Choose a local picture as your Windows wallpaper first.")
+            return
+        if not messagebox.askyesno("Follow wallpaper","While GlassOS is open, adjust Explorer tint for each new wallpaper. This writes config.ini locally. Reopen Explorer to see changes. Continue?",parent=self.root):return
+        try:
+            guard_provider()
+            binary=self._choose_installed()
+            if not binary:return
+            sync=Sync(binary,self.explorer_material.get(),sha256_file(binary))
+            tint=adaptive_tint(image,self.engine.backend.get("apps_light")!=0)
+            sync.apply(tint)
+            self.tint_strength.set(tint)
+            self.wall_sync=sync
+            self.sync_label.set("Stop automatic tint")
+            self.shell_state.set("Following wallpaper while open. Reopen Explorer to refresh.")
+        except Exception as e:
+            messagebox.showerror("Wallpaper sync",str(e),parent=self.root)
 
     def shell_action(self,work,done=None):
         if self.preview_only:
@@ -329,13 +413,15 @@ class Studio:
             from .shell_windows import guard_provider
             guard_provider()
             binary=prepare_provider(EXPLORER,self.provider_storage)
-            prepare_explorer_configuration(binary,mode,tint,color)
+            from .wallpaper import registered_paths
+            if binary not in registered_paths():
+                prepare_explorer_configuration(binary,mode,tint,color)
             return binary
         def done(binary):
             self.explorer_package=binary
             self.set_status("Verified Explorer package prepared. Registration is deliberately NOT performed on your unverified build.")
             messagebox.showinfo("Explorer setup",
-                "Provider files and your config are ready. Follow the publisher's installation instructions in a Windows VM first. "
+                "Verified files ready. If already registered, click Check setup. Otherwise test in a VM first. Keep the extracted folder in a permanent location, run the publisher’s register.cmd as administrator, reopen Explorer and click Check setup. "
                 "The GlassOS app does not register the DLL or restart Explorer automatically. For removal, use the publisher's uninstall instructions.",
                 parent=self.root)
             os.startfile(str(binary.parent))
@@ -348,10 +434,15 @@ class Studio:
             official=verify_provider(EXPLORER,self.provider_storage/f"{EXPLORER.key}-{EXPLORER.version}")
         except Exception as e:
             messagebox.showerror("Explorer provider","Prepare the verified official package first. "+str(e),parent=self.root);return None
-        file=filedialog.askopenfilename(parent=self.root,title="Choose installed ExplorerBlurMica.dll",
-                                        filetypes=[("ExplorerBlurMica","ExplorerBlurMica.dll")])
-        if not file:return None
-        path=Path(file)
+        from .wallpaper import registered_paths
+        paths=registered_paths()
+        if len(paths)!=1:
+            messagebox.showinfo("Explorer setup","Expected one registered ExplorerBlurMica extension. Complete publisher setup and click Check setup.",parent=self.root)
+            return None
+        path=paths[0]
+        if not path.is_file():
+            messagebox.showerror("Explorer setup","Registered DLL is missing. Repair publisher setup.",parent=self.root)
+            return None
         if path.name.casefold()!=EXPLORER.binary.casefold() or sha256_file(path)!=sha256_file(official):
             messagebox.showerror("Explorer provider","Selected DLL does not match the verified official version.",parent=self.root);return None
         return path
@@ -361,8 +452,13 @@ class Studio:
         binary=self._choose_installed()
         if not binary:return
         try:
+            from .shell_windows import guard_provider
+            guard_provider()
+            self.stop_sync()
             config=prepare_explorer_configuration(binary,self.explorer_material.get(),self.tint_strength.get(),"#132543")
             self.set_status(f"Config saved to {config.name}. Reopen Explorer. Registration and appearance have not been verified.")
+        except RuntimeError as e:
+            messagebox.showerror("Explorer",str(e),parent=self.root)
         except OSError:
             messagebox.showwarning("Configuration permissions","This provider folder is protected. Use Export INI, then replace config.ini through Windows Explorer with your permission. Back up the old config first.",parent=self.root)
 
@@ -370,6 +466,7 @@ class Studio:
         binary=self._choose_installed()
         if not binary:return
         try:
+            self.stop_sync()
             restored=restore_explorer_configuration(binary)
             self.set_status("Original provider configuration restored. Reopen Explorer." if restored else "No GlassOS provider config backup exists.")
         except OSError as e:messagebox.showerror("Restore config",str(e),parent=self.root)

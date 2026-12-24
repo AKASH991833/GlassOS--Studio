@@ -6,7 +6,7 @@ except ImportError:
     Image = ImageDraw = ImageFilter = None
 
 @lru_cache(maxsize=8)
-def backdrop(width, height, material, tint, taskbar, blur):
+def backdrop(width, height, material, tint, taskbar, blur, wallpaper=None):
     if Image is None:
         return None
     width=max(2,int(width));height=max(2,int(height))
@@ -23,6 +23,12 @@ def backdrop(width, height, material, tint, taskbar, blur):
     d.ellipse((width*.37,height*.50,width*1.34,height*1.35),fill="#C08DF0")
     d.ellipse((width*.40,height*.79,width*1.26,height*1.40),fill="#4A2B75")
     img=img.filter(ImageFilter.GaussianBlur(max(2,width*.025)))
+    if wallpaper:
+        from .wallpaper import sample
+        from PIL import ImageOps
+        source=sample(wallpaper)
+        if source is not None:
+            img=ImageOps.fit(source,(width,height))
     scene=img.copy()
     box=(12,32,width-12,height-51)
     if box[2]>box[0] and box[3]>box[1]:

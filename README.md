@@ -1,21 +1,32 @@
 # GlassOS Studio
 
+## 3.0 beta • Original Explorer
+
+Open Glass engine. The main controls now target the Windows Explorer extension. Glass Files remains optional. The preview locally samples the primary Windows picture wallpaper (not every monitor or live wallpaper). A fallback illustration appears when no usable file is available. No wallpaper is uploaded.
+
+1. Turn on Windows transparency. Use **Get Explorer extension** to prepare the verified publisher package. Preparing does not activate it.
+2. If not yet installed, follow the publisher's setup in a matching test VM first. Keep the extension folder in a permanent location. Run the publisher's register.cmd as administrator only if you trust it. Open a fresh Explorer window and use **Check setup**. Registration is detected via CLSID InprocServer32 values. A registered DLL is not proof of successful rendering.
+3. **Apply to Windows Explorer** writes the chosen material to the registered, matching extension. **Follow wallpaper tint** adjusts tint for the selected material based on picture brightness while GlassOS runs, polling every five seconds. Reopen Explorer to load changes. Live blur shows whatever is behind the window. Tint does not change background content. Use writable config locations for sync. Protected folders may require manually copying the exported INI.
+4. Stop sync or choose **Restore config** to recover the saved INI. This does not remove the extension. Use the publisher's uninstall.cmd as administrator for removal. If Explorer crashes, hold Esc while opening Explorer per the publisher. No forced shell restarts.
+
+Windows 11 build 26300.10253 remains experimental. There is no universal third-party application glass support.
+
 ## 2.1 beta • Glass Files
 
 Select **Open Glass Files** or launch the packaged app with `--files`. This standalone folder browser uses translucent Qt surfaces and requests Windows acrylic for its own window. If the compositor ignores the request you may see clear transparency without blur. Adjust Tint to keep text legible. Browse actual folders, filter names, open items, copy paths and open locations in Explorer. No system Explorer, Start menu or desktop context menu replacement. The older provider controls below remain optional. For source installs run `python -m pip install -r requirements-build.txt` first. Qt for Python (PySide6 Essentials) is used under LGPLv3, see https://www.qt.io/licensing/open-source-lgpl-obligations and https://download.qt.io/official_releases/QtForPython/ for upstream sources.
 
 
-**One Windows 11 appearance control center.** Version 2 adds an optional provider bridge for background-only Explorer materials and a separately supervised transparent/blurred taskbar, alongside native personalization and recovery. The core runs offline; initial optional provider downloads require internet.
+**One Windows 11 appearance control center.** Version 3 includes an optional provider bridge for background-only Explorer materials and a separately supervised transparent/blurred taskbar, alongside native personalization and recovery. The core runs offline; initial optional provider downloads require internet.
 
-> **Version 2.0.0-beta.1.** Target machine: Windows 11 26H2, build 26300.10253 (x64 provider only). This exact build has not been live-tested. Earlier builds in the 26300 series have reported Explorer and taskbar styling regressions. Native personalization remains available; external shell changes are experimental and explicitly opt-in.
+> **Version 3.0.0-beta.1.** Target machine: Windows 11 26H2, build 26300.10253 (x64 provider only). This exact build has not been live-tested. Earlier builds in the 26300 series have reported Explorer and taskbar styling regressions. Native personalization remains available; external shell changes are experimental and explicitly opt-in.
 >
 > ExplorerBlurMica 2.1.0 and TranslucentTB 2026.4 are independent publisher products, not GlassOS-authored engines. They are not redistributed or automatically installed in the GlassOS EXE. The dashboard prepares a digest-verified publisher package and controls permitted configurations. Explorer registration/removal is a publisher-guided, manual step; no DLL injection or shell registration is performed by GlassOS itself.
 
 ## Background glass (v2)
 
 1. Start in a Windows 11 VM matching your build, with a snapshot. Use **Theme Studio** to enable Windows transparency.
-2. In **Glass engine**, choose Explorer **clear-blur**, Acrylic, Mica, or Mica Alt. Use **Prepare verified Explorer package** to download the pinned publisher release and generate config.ini. The selected provider archive must match the SHA-256 and size in the official GitHub release metadata. Missing digest, failed verification or unsupported build blocks the operation.
-3. Read the [ExplorerBlurMica publisher instructions](https://github.com/Maplespe/ExplorerBlurMica#how-to-use). Only if you accept the build-specific risk, register it using the publisher's setup instructions in your test VM. The manager does not register the DLL or forcibly restart Explorer. Reopen Explorer to check the actual material. Use **Apply config to provider** to select the installed, hash-matching DLL and configure its adjacent INI where write access exists. If the folder is protected, Export INI and use Windows Explorer's normal permission prompt to copy it; back up the existing config first.
+2. In **Glass engine**, choose Explorer **clear-blur**, Acrylic, Mica, or Mica Alt. Use **Get Explorer extension** to download the pinned publisher release and generate config.ini. The selected provider archive must match the SHA-256 and size in the official GitHub release metadata. Missing digest, failed verification or unsupported build blocks the operation.
+3. Read the [ExplorerBlurMica publisher instructions](https://github.com/Maplespe/ExplorerBlurMica#how-to-use). Only if you accept the build-specific risk, register it using the publisher's setup instructions in your test VM. The manager does not register the DLL or forcibly restart Explorer. Reopen Explorer to check the actual material. Use **Apply to Windows Explorer** to select the installed, hash-matching DLL and configure its adjacent INI where write access exists. If the folder is protected, Export INI and use Windows Explorer's normal permission prompt to copy it; back up the existing config first.
 4. For taskbar glass, choose Clear, Blur or Acrylic and use **Enable taskbar glass**. The app downloads and verifies TranslucentTB 2026.4 from its publisher, launches the portable helper on explicit approval, and opens no other application interface intentionally besides the helper's normal tray behavior. The helper may require upstream runtime dependencies. **Restore taskbar** requests a graceful close; if the helper does not exit, use its tray menu's Exit. The app does not kill explorer.exe. If a prior helper is already running, exit it before starting a new session.
 5. Return to the native baseline with **Recovery & tools**. Remove the separate Explorer extension using its publisher's uninstall instructions if you activated it. Restoring native settings or closing GlassOS cannot undo the publisher's separate COM registration.
 
