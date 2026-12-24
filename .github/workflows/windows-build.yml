@@ -1,0 +1,37 @@
+name: Windows build and tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test transactional engine
+        run: python -m unittest discover -s tests -v
+      - name: Compile source
+        run: python -m compileall -q app.py glassos
+      - name: Check native API bindings
+        run: python -c "import glassos.windows; print('Native bindings imported')"
+      - name: Build standalone executable
+        run: |
+          python -m pip install -r requirements-build.txt
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name GlassOS-Studio app.py
+      - name: Verify binary
+        shell: pwsh
+        run: |
+          if (!(Test-Path dist/GlassOS-Studio.exe)) { throw 'Executable missing' }
+          Get-FileHash dist/GlassOS-Studio.exe -Algorithm SHA256 | Format-List | Out-File dist/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GlassOS-Studio-Windows-x64
+          path: dist/
+          if-no-files-found: error
