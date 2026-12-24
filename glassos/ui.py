@@ -3,21 +3,26 @@ from __future__ import annotations
 import dataclasses
 import os
 import sys
+import queue
+import threading
+import webbrowser
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog, colorchooser
 from pathlib import Path
 
 from .core import Theme, PRESETS, Engine, import_theme, export_theme
 from . import __version__
+from .shellglass import (EXPLORER, TASKBAR, compatibility, prepare_provider, verify_provider,
+                         explorer_config, prepare_explorer_configuration, restore_explorer_configuration, sha256_file)
 
-BG = "#10131D"
-PANEL = "#171C29"
-CARD = "#1D2434"
-LINE = "#303C54"
-TEXT = "#EAF0FC"
-MUTED = "#A8B5CC"
-BLUE = "#86ABFF"
-GREEN = "#8CE4C3"
+BG = "#080E1B"
+PANEL = "#101D31"
+CARD = "#182B46"
+LINE = "#2D4665"
+TEXT = "#EDF6FF"
+MUTED = "#A5BBD5"
+BLUE = "#81C8F6"
+GREEN = "#90F1CB"
 
 def blend(a, b, t):
     return "#" + "".join(f"{round(int(a[i:i+2], 16)*(1-t)+int(b[i:i+2],16)*t):02x}" for i in (1,3,5))
@@ -37,6 +42,22 @@ class Studio:
         self.root.configure(background=BG)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.windows = []
+        self.provider_storage = self.data_dir / "providers"
+        self.taskbar = None
+        self.shell_busy = False
+        self.shell_queue = queue.Queue()
+        self.explorer_package = None
+        self.explorer_material = tk.StringVar(value="clear-blur")
+        self.taskbar_material = tk.StringVar(value="clear")
+        self.tint_strength = tk.IntVar(value=76)
+        self.blur_radius = tk.IntVar(value=18)
+        self.shell_state = tk.StringVar(value="Preview mode — no shell changes" if preview_only else "No provider action started")
+        self.build_info = "Preview environment — target 26300.10253"
+        if not preview_only and sys.platform == "win32":
+            from .shell_windows import TaskbarSession, windows_build
+            self.taskbar = TaskbarSession(self.provider_storage)
+            build, ubr, machine = windows_build()
+            self.build_info = compatibility(build, ubr, machine)[1]
         self.status = tk.StringVar(value="Ready • no changes made.")
         self.current_page = tk.StringVar(value="Theme studio")
         self.name = tk.StringVar()
@@ -66,6 +87,7 @@ class Studio:
         s.configure("Glass.TCheckbutton", background=PANEL, foreground=TEXT, font=("Segoe UI", 10), padding=4)
         s.map("Glass.TCheckbutton", background=[("active", PANEL)], foreground=[("active", BLUE)])
         s.configure("Glass.Horizontal.TScale", background=PANEL, troughcolor=LINE, bordercolor=PANEL, lightcolor=BLUE, darkcolor=BLUE)
+        s.configure("Glass.Vertical.TScrollbar", background=LINE, troughcolor=PANEL, arrowcolor=MUTED, bordercolor=PANEL)
         s.configure("Glass.TCombobox", fieldbackground=CARD, background=LINE, foreground=TEXT, arrowcolor=TEXT, padding=8)
         s.map("Glass.TCombobox", fieldbackground=[("readonly", CARD)], foreground=[("readonly", TEXT)])
         self.root.option_add("*TCombobox*Listbox.background", CARD)
@@ -91,27 +113,27 @@ class Studio:
         return f
 
     def build(self):
-        sidebar = tk.Frame(self.root, bg="#131824", width=212, padx=16, pady=22)
+        sidebar = tk.Frame(self.root, bg="#0D182A", width=212, padx=16, pady=22)
         sidebar.pack(side="left", fill="y")
         sidebar.pack_propagate(False)
-        logo = tk.Canvas(sidebar, width=42, height=42, highlightthickness=0, bg="#131824")
+        logo = tk.Canvas(sidebar, width=42, height=42, highlightthickness=0, bg="#0D182A")
         logo.pack(anchor="w")
         logo.create_polygon(3,23,21,5,39,23,21,39, fill="#364D85", outline=BLUE, width=2)
         logo.create_polygon(10,19,21,8,32,19,21,30, fill="#8FAEFF", outline="#C3D6FF")
         self.label(sidebar, "GlassOS Studio", size=16, bold=True).pack(anchor="w", pady=(10, 0))
         self.label(sidebar, "WINDOWS PERSONALIZATION", size=8, color=MUTED).pack(anchor="w", pady=(3, 25))
         self.nav = {}
-        for name in ("Theme studio", "Explorer effects", "Recovery & tools"):
+        for name in ("Glass engine", "Theme studio", "Explorer effects", "Recovery & tools"):
             btn = self.button(sidebar, name, lambda n=name: self.show(n))
             btn.pack(fill="x", pady=4)
             self.nav[name] = btn
-        self.label(sidebar, "Native • Offline • User-level", size=9, color=GREEN).pack(side="bottom", anchor="w")
+        self.label(sidebar, "Native • Opt-in providers", size=9, color=GREEN).pack(side="bottom", anchor="w")
         self.label(sidebar, f"Version {__version__}", size=9, color=MUTED).pack(side="bottom", anchor="w", pady=(0, 6))
         self.main = tk.Frame(self.root, bg=BG, padx=23, pady=20)
         self.main.pack(side="left", fill="both", expand=True)
         header = tk.Frame(self.main, bg=BG)
         header.pack(fill="x")
-        self.heading = self.label(header, "Theme studio", size=24, bold=True)
+        self.heading = self.label(header, "Glass engine", size=24, bold=True)
         self.heading.pack(side="left")
         self.badge = self.label(header, "", color=GREEN, size=10)
         self.badge.pack(side="right")
@@ -125,10 +147,231 @@ class Studio:
         self.body = tk.Frame(self.main, bg=BG)
         self.body.pack(fill="both", expand=True)
         self.pages = {}
+        self.build_glass()
         self.build_theme()
         self.build_explorer()
         self.build_recovery()
-        self.show("Theme studio")
+        self.show("Glass engine")
+
+
+    def build_glass(self):
+        page=tk.Frame(self.body,bg=BG)
+        self.pages["Glass engine"]=page
+        page.columnconfigure(0,weight=1,uniform="g")
+        page.columnconfigure(1,weight=1,uniform="g")
+        page.rowconfigure(1,weight=1)
+        summary=tk.Frame(page,bg="#142942",highlightbackground="#49739D",highlightthickness=1,padx=15,pady=11)
+        summary.grid(row=0,columnspan=2,sticky="ew",pady=(0,12))
+        self.label(summary,"Background glass · crystal-clear foreground",size=14,bold=True).pack(anchor="w")
+        self.label(summary,self.build_info,color="#F2CD91",size=9,wraplength=730,justify="left").pack(anchor="w",pady=(5,0))
+        # scrollable control panel so all setup actions stay reachable on 15-inch laptops.
+        outer=tk.Frame(page,bg=PANEL,highlightbackground=LINE,highlightthickness=1)
+        outer.grid(row=1,column=0,sticky="nsew",padx=(0,7))
+        scroll=tk.Canvas(outer,bg=PANEL,highlightthickness=0)
+        sb=ttk.Scrollbar(outer,orient="vertical",command=scroll.yview,style="Glass.Vertical.TScrollbar")
+        scroll.configure(yscrollcommand=sb.set)
+        sb.pack(side="right",fill="y")
+        scroll.pack(side="left",fill="both",expand=True)
+        content=tk.Frame(scroll,bg=PANEL,padx=15,pady=13)
+        item=scroll.create_window((0,0),window=content,anchor="nw")
+        scroll.bind("<Configure>",lambda e:scroll.itemconfigure(item,width=e.width))
+        content.bind("<Configure>",lambda e:scroll.configure(scrollregion=scroll.bbox("all")))
+        scroll.bind("<Enter>",lambda _:scroll.bind_all("<MouseWheel>",lambda e:scroll.yview_scroll(-1 if e.delta>0 else 1,"units")))
+        scroll.bind("<Leave>",lambda _:scroll.unbind_all("<MouseWheel>"))
+        self.label(content,"File Explorer background",size=13,bold=True).pack(anchor="w")
+        self.label(content,"ExplorerBlurMica 2.1.0 · publisher setup required; 26H2 experimental",color=MUTED,size=9,wraplength=360,justify="left").pack(anchor="w",pady=(3,7))
+        self.material_options(content,self.explorer_material,("clear-blur","acrylic","mica","mica-alt"))
+        self.button(content,"Prepare verified Explorer package",self.prepare_explorer,True).pack(fill="x",pady=(9,3))
+        row=tk.Frame(content,bg=PANEL);row.pack(fill="x",pady=(1,3))
+        self.button(row,"Apply config to provider",self.apply_provider_config).pack(side="left",fill="x",expand=True,padx=(0,3))
+        self.button(row,"Restore config",self.restore_provider_config).pack(side="left",fill="x",expand=True)
+        row=tk.Frame(content,bg=PANEL);row.pack(fill="x",pady=(1,0))
+        self.button(row,"Setup / uninstall guide",lambda:webbrowser.open("https://github.com/Maplespe/ExplorerBlurMica#how-to-use")).pack(side="left",fill="x",expand=True,padx=(0,3))
+        self.button(row,"Export INI",self.export_explorer_ini).pack(side="left",fill="x",expand=True)
+        tk.Frame(content,bg=LINE,height=1).pack(fill="x",pady=13)
+        self.label(content,"Taskbar background",size=13,bold=True).pack(anchor="w")
+        self.label(content,"TranslucentTB 2026.4 · optional portable runtime",color=MUTED,size=9,wraplength=360,justify="left").pack(anchor="w",pady=(3,7))
+        self.material_options(content,self.taskbar_material,("clear","blur","acrylic","normal"))
+        row=tk.Frame(content,bg=PANEL);row.pack(fill="x",pady=(9,3))
+        self.button(row,"Enable taskbar glass",self.start_taskbar,True).pack(side="left",fill="x",expand=True,padx=(0,3))
+        self.button(row,"Restore taskbar",self.stop_taskbar).pack(side="left",fill="x",expand=True)
+        tk.Frame(content,bg=LINE,height=1).pack(fill="x",pady=13)
+        self.label(content,"Material controls",size=13,bold=True).pack(anchor="w")
+        for title,var,maximum in (("Tint strength",self.tint_strength,220),("Taskbar blur radius",self.blur_radius,50)):
+            line=tk.Frame(content,bg=PANEL);line.pack(fill="x",pady=(8,1))
+            self.label(line,title,color=MUTED).pack(side="left")
+            value=self.label(line,str(var.get()),color=BLUE,bold=True)
+            value.pack(side="right")
+            var.trace_add("write",lambda *args,v=var,l=value:(l.configure(text=str(v.get())),self.draw_shell_preview()))
+            ttk.Scale(content,from_=0,to=maximum,variable=var,style="Glass.Horizontal.TScale",orient="horizontal",
+                      command=lambda x,v=var:v.set(round(float(x)))).pack(fill="x")
+        self.label(content,"Enable native transparency in Theme Studio. Start menu and notification styling remain native-only.",
+                   color=MUTED,size=9,wraplength=360,justify="left").pack(anchor="w",pady=(10,2))
+        preview=self.section(page,"Material preview","Illustration of background-only material — not a Windows screenshot.")
+        preview.grid(row=1,column=1,sticky="nsew",padx=(7,0))
+        self.shell_canvas=tk.Canvas(preview,bg=BG,highlightthickness=0,height=300)
+        self.shell_canvas.pack(fill="both",expand=True,pady=(6,8))
+        self.shell_canvas.bind("<Configure>",lambda _:self.draw_shell_preview())
+        self.shell_caption=self.label(preview,"",size=10,color=BLUE,wraplength=380,justify="left")
+        self.shell_caption.pack(anchor="w")
+        tk.Label(preview,textvariable=self.shell_state,bg=PANEL,fg=GREEN,font=("Segoe UI",9),wraplength=380,justify="left").pack(anchor="w",pady=(7,0))
+        for v in (self.explorer_material,self.taskbar_material):
+            v.trace_add("write",lambda *_:self.draw_shell_preview())
+
+    def material_options(self,parent,var,values):
+        select=ttk.Combobox(parent,textvariable=var,values=values,state="readonly",style="Glass.TCombobox")
+        select.pack(fill="x")
+
+    def draw_shell_preview(self):
+        if not hasattr(self,"shell_canvas"):return
+        c=self.shell_canvas
+        c.delete("all")
+        w=max(c.winfo_width(),240);h=max(c.winfo_height(),250)
+        # Compose a real blurred/tinted image for the material illustration.
+        from .preview import backdrop
+        visual=backdrop(w,h,self.explorer_material.get(),self.tint_strength.get(),
+                        self.taskbar_material.get(),self.blur_radius.get())
+        if visual is not None:
+            from PIL import ImageTk
+            self.shell_photo=ImageTk.PhotoImage(visual)
+            c.create_image(0,0,anchor="nw",image=self.shell_photo)
+        else:
+            for y in range(0,h,2):
+                c.create_rectangle(0,y,w,y+2,fill=blend("#15395F","#543875",y/h),outline="")
+        left,top,right,bottom=12,32,w-12,h-51
+        if bottom<top+80:return
+        alpha=.26+self.tint_strength.get()/255*.52
+        c.create_rectangle(left,top,right,bottom,outline="#B8DDFB",width=1)
+        c.create_rectangle(left+1,top+1,right-1,top+33,fill=blend("#2D5784","#122238",alpha),outline="")
+        c.create_text(left+10,top+17,text="Glass workspace",fill="#F2FAFF",anchor="w",font=("Segoe UI",10,"bold"))
+        c.create_text(right-8,top+17,text="−   □   ×",fill="#FFFFFF",anchor="e",font=("Segoe UI",9))
+        side=min(100,(right-left)*.32)
+        c.create_rectangle(left+6,top+41,left+side,bottom-7,fill=blend("#264A70","#101C31",alpha),outline="#51799D")
+        for i,label in enumerate(("Home","Projects","Documents","Pictures")):
+            c.create_text(left+13,top+54+i*22,text=label,fill="#F7FCFF",anchor="w",font=("Segoe UI",8))
+        width=right-left-side-6
+        for i,label in enumerate(("Projects","Media","Notes","Archive")):
+            cx=left+side+(i%2+.5)*width/2;cy=top+67+(i//2)*65
+            if cy+26<bottom:
+                c.create_rectangle(cx-19,cy-11,cx+19,cy+11,fill="#B7E2FF",outline="#E2F4FF")
+                c.create_polygon(cx-19,cy-11,cx-19,cy-15,cx-5,cy-15,cx,cy-11,fill="#E0F5FF",outline="")
+                c.create_text(cx,cy+23,text=label,fill="#FFFFFF",font=("Segoe UI",8,"bold"))
+        bar=self.taskbar_material.get()
+        if bar!="clear":
+            c.create_rectangle(16,h-36,w-16,h-10,outline="#6089AD")
+        for i,col in enumerate(("#BEEAFF","#87CBFF","#BDECCF","#FFE9A6","#D3BDFF")):
+            x=w/2-46+i*23
+            c.create_rectangle(x,h-28,x+12,h-16,fill=col,outline="")
+        self.shell_caption.configure(text=f"Explorer: {mode}  •  Taskbar: {bar}  •  Clear foreground")
+
+    def shell_action(self,work,done=None):
+        if self.preview_only:
+            self.shell_state.set("Preview only — no downloads or changes.");return
+        if self.shell_busy:
+            self.set_status("A provider operation is already running.",True);return
+        self.shell_busy=True
+        self.shell_state.set("Working… please wait")
+        def run():
+            try:self.shell_queue.put((True,work(),done))
+            except Exception as e:self.shell_queue.put((False,str(e),None))
+        threading.Thread(target=run,daemon=True).start()
+        self.root.after(100,self.poll_shell_action)
+
+    def poll_shell_action(self):
+        try:ok,result,done=self.shell_queue.get_nowait()
+        except queue.Empty:
+            self.root.after(100,self.poll_shell_action);return
+        self.shell_busy=False
+        if ok:
+            self.shell_state.set("Operation completed — verify appearance on Windows.")
+            if done:
+                try:done(result)
+                except Exception as e:self.set_status(str(e),True)
+            else:self.set_status(str(result))
+        else:
+            self.shell_state.set("Provider operation blocked or failed.")
+            self.set_status(str(result),True)
+            messagebox.showerror("Glass provider",str(result),parent=self.root)
+
+    def provider_consent(self,name):
+        if self.preview_only:
+            self.shell_state.set("Preview only — no shell changes.");return False
+        return messagebox.askyesno("Optional glass provider",
+            f"{name} is third-party software obtained directly from its publisher. It modifies Windows shell appearance. "
+            "Your build may be incompatible; test one surface in a Windows VM first. The archive must pass the publisher SHA-256 check. Continue?",
+            parent=self.root)
+
+    def prepare_explorer(self):
+        if not self.provider_consent(EXPLORER.name):return
+        mode,tint,color=self.explorer_material.get(),self.tint_strength.get(),"#132543"
+        def work():
+            from .shell_windows import guard_provider
+            guard_provider()
+            binary=prepare_provider(EXPLORER,self.provider_storage)
+            prepare_explorer_configuration(binary,mode,tint,color)
+            return binary
+        def done(binary):
+            self.explorer_package=binary
+            self.set_status("Verified Explorer package prepared. Registration is deliberately NOT performed on your unverified build.")
+            messagebox.showinfo("Explorer setup",
+                "Provider files and your config are ready. Follow the publisher's installation instructions in a Windows VM first. "
+                "The GlassOS app does not register the DLL or restart Explorer automatically. For removal, use the publisher's uninstall instructions.",
+                parent=self.root)
+            os.startfile(str(binary.parent))
+        self.shell_action(work,done)
+
+    def _choose_installed(self):
+        if self.preview_only:
+            self.shell_state.set("Preview only.");return None
+        try:
+            official=verify_provider(EXPLORER,self.provider_storage/f"{EXPLORER.key}-{EXPLORER.version}")
+        except Exception as e:
+            messagebox.showerror("Explorer provider","Prepare the verified official package first. "+str(e),parent=self.root);return None
+        file=filedialog.askopenfilename(parent=self.root,title="Choose installed ExplorerBlurMica.dll",
+                                        filetypes=[("ExplorerBlurMica","ExplorerBlurMica.dll")])
+        if not file:return None
+        path=Path(file)
+        if path.name.casefold()!=EXPLORER.binary.casefold() or sha256_file(path)!=sha256_file(official):
+            messagebox.showerror("Explorer provider","Selected DLL does not match the verified official version.",parent=self.root);return None
+        return path
+
+    def apply_provider_config(self):
+        if not self.provider_consent(EXPLORER.name):return
+        binary=self._choose_installed()
+        if not binary:return
+        try:
+            config=prepare_explorer_configuration(binary,self.explorer_material.get(),self.tint_strength.get(),"#132543")
+            self.set_status(f"Config saved to {config.name}. Reopen Explorer. Registration and appearance have not been verified.")
+        except OSError:
+            messagebox.showwarning("Configuration permissions","This provider folder is protected. Use Export INI, then replace config.ini through Windows Explorer with your permission. Back up the old config first.",parent=self.root)
+
+    def restore_provider_config(self):
+        binary=self._choose_installed()
+        if not binary:return
+        try:
+            restored=restore_explorer_configuration(binary)
+            self.set_status("Original provider configuration restored. Reopen Explorer." if restored else "No GlassOS provider config backup exists.")
+        except OSError as e:messagebox.showerror("Restore config",str(e),parent=self.root)
+
+    def export_explorer_ini(self):
+        file=filedialog.asksaveasfilename(parent=self.root,initialfile="config.ini",defaultextension=".ini",
+                                         filetypes=[("INI file","*.ini")])
+        if file:
+            from .core import atomic_write
+            try:
+                atomic_write(Path(file),explorer_config(self.explorer_material.get(),self.tint_strength.get()))
+                self.set_status("Explorer background configuration exported.")
+            except Exception as e:messagebox.showerror("Export INI",str(e),parent=self.root)
+
+    def start_taskbar(self):
+        if not self.provider_consent(TASKBAR.name):return
+        values=(self.taskbar_material.get(),self.tint_strength.get(),"#132543",self.blur_radius.get())
+        self.shell_action(lambda:self.taskbar.start(*values))
+
+    def stop_taskbar(self):
+        if self.preview_only:return
+        self.shell_action(lambda:"Managed taskbar helper exited. Check the default taskbar." if self.taskbar.stop()
+                          else "No managed helper is running. Exit any orphaned helper using its own tray menu.")
 
     def build_theme(self):
         page = tk.Frame(self.body, bg=BG)
@@ -251,8 +494,8 @@ class Studio:
         caps.pack(fill="both",expand=True)
         build = sys.getwindowsversion().build if sys.platform == "win32" else "Preview only"
         for line in (f"Windows build: {build}", "Required: Windows 11 build 22000 or later.",
-                     "No administrator access, shell injection, registry policy changes or network.",
-                     "Start, taskbar and notification surfaces use Windows' native material only.",
+                     "Native controls need no admin. Optional external providers need explicit setup.",
+                     "Custom Start / notification styling is not enabled on unverified builds.",
                      "Terminal profile is separate; reopen Terminal to see it.",
                      "The Windows Settings app remains available for wallpaper and lock screen."):
             self.label(caps,line,color=MUTED,wraplength=650,justify="left",anchor="w").pack(fill="x",pady=4)
@@ -267,6 +510,7 @@ class Studio:
         for key,b in self.nav.items():
             b.configure(bg="#304575" if key==name else CARD)
         self.subtitle.configure(text={
+            "Glass engine":"Background glass for supported Windows shell surfaces.",
             "Theme studio":"Control Windows appearance from one place.",
             "Explorer effects":"Temporary and reversible window-level transparency.",
             "Recovery & tools":"Backup protection and compatibility information.",
@@ -274,6 +518,8 @@ class Studio:
         if name=="Explorer effects":
             self.refresh_windows()
         self.update_badge()
+        if name=="Glass engine":
+            self.draw_shell_preview()
 
     def set_status(self, msg, error=False):
         self.status.set(msg)
@@ -408,9 +654,11 @@ class Studio:
         if not messagebox.askyesno("Restore original settings","Restore the Windows values and Terminal fragment recorded before the first apply?",parent=self.root):
             return
         try:
+            if self.taskbar and self.taskbar.running:
+                self.taskbar.stop()
             self.opacity.restore_all()
             changed=self.engine.restore()
-            self.set_status("Original settings restored." if changed else "No saved original settings.")
+            self.set_status("Native settings restored. Explorer provider requires its own publisher uninstall." if changed else "No native backup found.")
         except Exception as e:
             self.set_status(str(e),True)
             messagebox.showerror("Restore incomplete",str(e),parent=self.root)
@@ -437,9 +685,14 @@ class Studio:
             os.startfile(uri)
 
     def close(self):
+        if self.shell_busy:
+            messagebox.showinfo("GlassOS Studio", "Please wait for the current provider operation to finish.", parent=self.root)
+            return
         try:
+            if self.taskbar and self.taskbar.running:
+                self.taskbar.stop()
             self.opacity.restore_all()
         except Exception as e:
-            if not messagebox.askyesno("Recovery pending", f"{e}\nClose affected Explorer windows to clear the effect. Exit anyway?",parent=self.root):
+            if not messagebox.askyesno("Recovery pending", f"{e}\nExit the managed taskbar helper via its tray menu or close affected Explorer windows as appropriate. Exit anyway?",parent=self.root):
                 return
         self.root.destroy()
