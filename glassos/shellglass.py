@@ -147,7 +147,9 @@ def extract_archive(archive, dest):
             raise ValueError("Archive exceeds safe extraction limits.")
         seen = set()
         for info in infos:
-            p = _safe_member(info.orig_filename)  # Windows ZipInfo normalizes backslashes in filename
+            # Some Windows publishers use backslashes. Validate after normalization.
+            name = info.orig_filename.replace(chr(92), "/")
+            p = _safe_member(name)
             key = str(p).casefold()
             if key in seen:
                 raise ValueError("Duplicate archive entry.")
@@ -155,7 +157,7 @@ def extract_archive(archive, dest):
             if stat.S_ISLNK(info.external_attr >> 16) or info.flag_bits & 1:
                 raise ValueError("Links or encrypted archive entries are not supported.")
             out = dest / p
-            if info.is_dir():
+            if name.endswith("/"):
                 out.mkdir(parents=True, exist_ok=True)
             else:
                 out.parent.mkdir(parents=True, exist_ok=True)

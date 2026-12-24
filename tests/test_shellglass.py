@@ -58,12 +58,17 @@ class ShellTests(unittest.TestCase):
         with self.assertRaises(ValueError):select_asset(EXPLORER,r)
     def test_archive_traversal(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for name in ("../evil.dll","/bad.dll","C:/bad.dll","foo\\bad.dll","NUL.dll"):
+            for name in ("../evil.dll","/bad.dll","C:/bad.dll","foo\\..\\bad.dll","NUL.dll"):
                 with self.subTest(name=name),self.assertRaises(ValueError):
                     archive = zip_bytes({name.replace(chr(92), "/"):b"x"})
                     if chr(92) in name:
                         archive = archive.replace(name.replace(chr(92), "/").encode(), name.encode())
                     extract_archive(io.BytesIO(archive),Path(tmp))
+    def test_windows_directory_separators(self):
+        raw=zip_bytes({"assets/icon.ico":b"icon"}).replace(b"assets/icon.ico",b"assets"+bytes([92])+b"icon.ico")
+        with tempfile.TemporaryDirectory() as tmp:
+            extract_archive(io.BytesIO(raw),Path(tmp))
+            self.assertEqual((Path(tmp)/"assets/icon.ico").read_bytes(),b"icon")
     def test_archive_duplicate_case(self):
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
             extract_archive(io.BytesIO(zip_bytes({"a.dll":b"x","A.dll":b"x"})),Path(tmp))

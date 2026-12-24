@@ -36,4 +36,20 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     w.address.setText('Glass Files / Sample folders')
     w.heading.setText('Sample folders')
     assert w.grab().save('glass-files.png')
+    # Render the widget over an original gradient test scene, without OS blur claims.
+    from PySide6.QtGui import QImage,QPainter,QColor,QRadialGradient
+    from PySide6.QtCore import QRect
+    scene=QImage(1200,760,QImage.Format_RGB32)
+    scene.fill(QColor('#061229'))
+    paint=QPainter(scene)
+    for x,y,r,col in [(150,290,500,'#0086ce'),(1150,20,520,'#1abdc6'),(810,735,570,'#995bfa'),(260,850,390,'#205bee')]:
+        grad=QRadialGradient(x,y,r)
+        grad.setColorAt(0,QColor(col))
+        end=QColor(col)
+        end.setAlpha(0)
+        grad.setColorAt(1,end)
+        paint.fillRect(scene.rect(),grad)
+    paint.drawPixmap(QRect(100,72,1000,615),w.grab())
+    paint.end()
+    assert scene.save("Glass-Files-Preview.png")
     w.close()
