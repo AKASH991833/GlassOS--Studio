@@ -178,7 +178,9 @@ class Studio:
         content.bind("<Configure>",lambda e:scroll.configure(scrollregion=scroll.bbox("all")))
         scroll.bind("<Enter>",lambda _:scroll.bind_all("<MouseWheel>",lambda e:scroll.yview_scroll(-1 if e.delta>0 else 1,"units")))
         scroll.bind("<Leave>",lambda _:scroll.unbind_all("<MouseWheel>"))
-        self.label(content,"File Explorer background",size=13,bold=True).pack(anchor="w")
+        self.button(content,"Open Glass Files",self.open_files,True).pack(fill="x")
+        self.label(content,"Separate glass browser · real folders · no extension needed",size=9,color=MUTED,wraplength=360,justify="left").pack(anchor="w",pady=(4,12))
+        self.label(content,"Windows File Explorer background",size=13,bold=True).pack(anchor="w")
         self.label(content,"ExplorerBlurMica 2.1.0 · publisher setup required; 26H2 experimental",color=MUTED,size=9,wraplength=360,justify="left").pack(anchor="w",pady=(3,7))
         self.material_options(content,self.explorer_material,("clear-blur","acrylic","mica","mica-alt"))
         self.button(content,"Prepare verified Explorer package",self.prepare_explorer,True).pack(fill="x",pady=(9,3))
@@ -300,6 +302,25 @@ class Studio:
             f"{name} is third-party software obtained directly from its publisher. It modifies Windows shell appearance. "
             "Your build may be incompatible; test one surface in a Windows VM first. The archive must pass the publisher SHA-256 check. Continue?",
             parent=self.root)
+
+    def open_files(self):
+        import subprocess
+        if self.preview_only:
+            return
+        try:
+            from .windows import high_contrast
+            if high_contrast():
+                raise RuntimeError("High Contrast is active. Use Windows Explorer for accessible browsing.")
+            cmd=[sys.executable]
+            env=os.environ.copy()
+            if getattr(sys,"frozen",False):
+                env["PYINSTALLER_RESET_ENVIRONMENT"]="1"
+            else:
+                cmd.append(str(Path(__file__).resolve().parents[1]/"app.py"))
+            subprocess.Popen(cmd+["--files"],env=env)
+            self.set_status("Opening a separate Glass Files window. Windows Explorer stays unchanged.")
+        except Exception as exc:
+            messagebox.showerror("Glass Files",str(exc),parent=self.root)
 
     def prepare_explorer(self):
         if not self.provider_consent(EXPLORER.name):return

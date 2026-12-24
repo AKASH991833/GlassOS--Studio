@@ -1,5 +1,10 @@
 # GlassOS Studio
 
+## 2.1 beta • Glass Files
+
+Select **Open Glass Files** or launch the packaged app with `--files`. This standalone folder browser uses translucent Qt surfaces and requests Windows acrylic for its own window. If the compositor ignores the request you may see clear transparency without blur. Adjust Tint to keep text legible. Browse actual folders, filter names, open items, copy paths and open locations in Explorer. No system Explorer, Start menu or desktop context menu replacement. The older provider controls below remain optional. For source installs run `python -m pip install -r requirements-build.txt` first. Qt for Python (PySide6 Essentials) is used under LGPLv3, see https://www.qt.io/licensing/open-source-lgpl-obligations and https://download.qt.io/official_releases/QtForPython/ for upstream sources.
+
+
 **One Windows 11 appearance control center.** Version 2 adds an optional provider bridge for background-only Explorer materials and a separately supervised transparent/blurred taskbar, alongside native personalization and recovery. The core runs offline; initial optional provider downloads require internet.
 
 > **Version 2.0.0-beta.1.** Target machine: Windows 11 26H2, build 26300.10253 (x64 provider only). This exact build has not been live-tested. Earlier builds in the 26300 series have reported Explorer and taskbar styling regressions. Native personalization remains available; external shell changes are experimental and explicitly opt-in.

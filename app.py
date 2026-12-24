@@ -9,7 +9,11 @@ from pathlib import Path
 def main():
     parser = argparse.ArgumentParser(description="GlassOS Studio")
     parser.add_argument("--restore", action="store_true", help="Restore original native settings without opening the dashboard")
+    parser.add_argument("--files",action="store_true")
     args = parser.parse_args()
+    if args.files and not args.restore:
+        from glassos.files import run
+        return run()
     if sys.platform != "win32":
         print("GlassOS Studio is designed for Windows 11.")
         return 1
